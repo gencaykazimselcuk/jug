@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Jug
+Comment=Water, battery and filter levels of a filter jug
+Comment[da]=Vand-, batteri- og filterniveau for en filterkande
+Exec=jug
+Icon=jug
+Terminal=false
+Categories=Utility;
+StartupWMClass=jug
