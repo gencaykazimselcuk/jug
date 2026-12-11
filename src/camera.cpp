@@ -54,6 +54,23 @@ Camera::Camera(const QString &calibrationPath, const QString &ffmpeg, QObject *p
             set(Failed, 0, m_ffmpeg);
         }
     });
+    // Watching: a picture a second for as long as the process lives.
+    connect(&m_stream, &QProcess::readyReadStandardOutput, this, &Camera::streamed);
+    connect(&m_stream, &QProcess::finished, this, [this] {
+        m_stall.stop();
+        streamed();
+        if (!m_stopping)
+            set(Failed, 0, lastLine(m_stream, m_device));
+    });
+    connect(&m_stream, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            set(Failed, 0, m_ffmpeg);
+    });
+    // A camera that stops sending is unplugged or stuck; say so rather than
+    // show the last level for ever.
+    m_stall.setSingleShot(true);
+    m_stall.setInterval(15000);
+    connect(&m_stall, &QTimer::timeout, &m_stream, &QProcess::kill);
     connect(&m_photographer, &QProcess::finished, this, &Camera::snapshotFinished);
     connect(&m_photographer, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
@@ -65,7 +82,7 @@ Camera::Camera(const QString &calibrationPath, const QString &ffmpeg, QObject *p
 }
 
 Camera::~Camera() {
-    for (QProcess *process : {&m_reader, &m_photographer}) {
+    for (QProcess *process : {&m_reader, &m_photographer, &m_stream}) {
         process->disconnect(this);
         if (process->state() != QProcess::NotRunning) {
             process->kill();
@@ -76,7 +93,8 @@ Camera::~Camera() {
 }
 
 bool Camera::busy() const {
-    return m_reader.state() != QProcess::NotRunning || m_photographer.state() != QProcess::NotRunning;
+    return m_reader.state() != QProcess::NotRunning || m_photographer.state() != QProcess::NotRunning
+           || m_stream.state() != QProcess::NotRunning;
 }
 
 void Camera::load() {
@@ -99,56 +117,119 @@ void Camera::load() {
                 && m_yEmpty > m_yFull && m_yEmpty < m_frameHeight;
 }
 
+QStringList Camera::input() const {
+    return {"-loglevel", "error", "-f", "v4l2", "-input_format", "mjpeg", "-video_size",
+            QString("%1x%2").arg(m_frameWidth).arg(m_frameHeight), "-i", m_device};
+}
+
+// The strip of the tank, as an ffmpeg filter. Gray before the crop, or the
+// crop is rounded to the colour format's even sizes.
+QString Camera::crop() {
+    m_stripTop = std::max(0, m_yFull - Headroom);
+    return QString("format=gray,crop=%1:%2:%3:%4").arg(m_width).arg(m_yEmpty - m_stripTop + 1).arg(m_x).arg(m_stripTop);
+}
+
 void Camera::read() {
     if (!m_enabled || busy())
         return;
-    m_stripTop = std::max(0, m_yFull - Headroom);
-    const int height = m_yEmpty - m_stripTop + 1;
     // The first frames are spent on exposure; the 45th and 90th are settled
-    // and about a second and a half apart. Gray before the crop, or the crop
-    // is rounded to the colour format's even sizes.
-    const QString filter = QString("select='eq(n,45)+eq(n,90)',format=gray,crop=%1:%2:%3:%4")
-                               .arg(m_width).arg(height).arg(m_x).arg(m_stripTop);
-    m_reader.start(m_ffmpeg, {"-loglevel", "error", "-f", "v4l2", "-input_format", "mjpeg", "-video_size",
-                              QString("%1x%2").arg(m_frameWidth).arg(m_frameHeight), "-i", m_device, "-vf", filter,
-                              "-fps_mode", "passthrough", "-frames:v", "2", "-f", "rawvideo", "-"});
+    // and about a second and a half apart.
+    m_reader.start(m_ffmpeg, input() + QStringList{"-vf", "select='eq(n,45)+eq(n,90)'," + crop(), "-fps_mode",
+                                                   "passthrough", "-frames:v", "2", "-f", "rawvideo", "-"});
     m_timeout.start();
+}
+
+void Camera::watch() {
+    if (!m_enabled || busy())
+        return;
+    m_buffer.clear();
+    m_recent.clear();
+    m_stopping = false;
+    // The first two pictures are spent on exposure.
+    m_warmUp = 2;
+    m_stream.start(m_ffmpeg, input() + QStringList{"-vf", "fps=1," + crop(), "-f", "rawvideo", "-"});
+    m_stall.start();
+}
+
+void Camera::stopWatching() {
+    if (m_stream.state() == QProcess::NotRunning)
+        return;
+    m_stopping = true;
+    m_stall.stop();
+    m_stream.kill();
+    // Gone before the next user of the webcam starts; a killed process takes
+    // no time worth leaving the GUI thread for.
+    m_stream.waitForFinished(2000);
+}
+
+// Rows from the tank's floor up to the water's surface in one picture.
+std::optional<double> Camera::surface(const QByteArray &frame) const {
+    // Fixed lines are given as rows of the whole picture.
+    QList<QPair<int, int>> ignore;
+    for (const auto &range : m_ignore)
+        ignore.append({range.first - m_stripTop, range.second - m_stripTop});
+    const auto level = Waterline::level(frame, m_width, ignore);
+    if (!level)
+        return std::nullopt;
+    return *level * (m_yEmpty - m_stripTop);
+}
+
+void Camera::accept(double rows) {
+    const int row = m_yEmpty - qRound(rows);
+    if (m_learnFull && row <= m_yFull + LearnBelow && row != m_yFull) {
+        m_yFull = row;
+        save();
+    }
+    // Only the reading right after "it's full" may move the mark.
+    m_learnFull = false;
+    const double level = std::min(1.0, rows / (m_yEmpty - m_yFull));
+    if (m_state != Seen || m_percent != qRound(level * 100))
+        set(Seen, qRound(level * 100));
+    emit levelRead(level);
+}
+
+void Camera::streamed() {
+    m_buffer += m_stream.readAllStandardOutput();
+    const qsizetype frame = qsizetype(m_width) * (m_yEmpty - m_stripTop + 1);
+    while (m_buffer.size() >= frame) {
+        const QByteArray picture = m_buffer.left(frame);
+        m_buffer.remove(0, frame);
+        m_stall.start();
+        if (m_warmUp > 0) {
+            --m_warmUp;
+            continue;
+        }
+        const auto rows = surface(picture);
+        m_recent.append(rows ? *rows : -1);
+        if (m_recent.size() > 3)
+            m_recent.removeFirst();
+        if (m_recent.size() < 3)
+            continue;
+        // Three seconds in agreement: water at rest, not a hand, a pour in
+        // progress, or the jug on its way to the tap.
+        const auto [low, high] = std::minmax_element(m_recent.begin(), m_recent.end());
+        if (*low >= 0 && *high - *low <= 0.02 * (m_yEmpty - m_yFull))
+            accept((m_recent[0] + m_recent[1] + m_recent[2]) / 3);
+        else if (*high < 0 && m_state != NotSeen)
+            set(NotSeen);
+    }
 }
 
 void Camera::readFinished(int exitCode, QProcess::ExitStatus status) {
     m_timeout.stop();
     const QByteArray frames = m_reader.readAllStandardOutput();
-    const int height = m_yEmpty - m_stripTop + 1;
-    const qsizetype frame = qsizetype(m_width) * height;
+    const qsizetype frame = qsizetype(m_width) * (m_yEmpty - m_stripTop + 1);
     if (status != QProcess::NormalExit || exitCode != 0 || frames.size() != 2 * frame) {
         set(Failed, 0, lastLine(m_reader, m_device));
     } else {
-        // Fixed lines are given as rows of the whole picture.
-        QList<QPair<int, int>> ignore;
-        for (const auto &range : m_ignore)
-            ignore.append({range.first - m_stripTop, range.second - m_stripTop});
-        const auto first = Waterline::level(frames.left(frame), m_width, ignore);
-        const auto second = Waterline::level(frames.mid(frame), m_width, ignore);
-        // Both in rows above the tank's floor.
-        const double a = first ? *first * (height - 1) : 0, b = second ? *second * (height - 1) : 0;
-        if (!first || !second || std::abs(a - b) > 0.03 * (m_yEmpty - m_yFull)) {
+        const auto first = surface(frames.left(frame)), second = surface(frames.mid(frame));
+        if (!first || !second || std::abs(*first - *second) > 0.03 * (m_yEmpty - m_yFull)) {
             set(NotSeen);
+            m_learnFull = false;
         } else {
-            const double rows = (a + b) / 2;
-            const int surface = m_yEmpty - qRound(rows);
-            if (m_learnFull && surface <= m_yFull + LearnBelow && surface != m_yFull) {
-                m_yFull = surface;
-                save();
-            }
-            const double level = std::min(1.0, rows / (m_yEmpty - m_yFull));
-            set(Seen, qRound(level * 100));
-            emit levelRead(level);
+            accept((*first + *second) / 2);
         }
-        // Only the reading right after "it's full" may move the mark.
-        m_learnFull = false;
     }
-    // The webcam serves one program at a time, so a picture asked for during
-    // a reading waited for it.
     if (m_snapshotWanted)
         takeSnapshot();
 }
@@ -157,10 +238,13 @@ void Camera::learnFull() {
     if (!m_enabled)
         return;
     m_learnFull = true;
+    // While watching, the next settled picture does it.
     read();
 }
 
 void Camera::takeSnapshot() {
+    // The webcam serves one program at a time.
+    stopWatching();
     if (busy()) {
         m_snapshotWanted = true;
         return;
@@ -169,9 +253,8 @@ void Camera::takeSnapshot() {
     m_snapshot.clear();
     m_snapshotError.clear();
     emit snapshotChanged();
-    m_photographer.start(m_ffmpeg, {"-loglevel", "error", "-y", "-f", "v4l2", "-input_format", "mjpeg", "-video_size",
-                                    QString("%1x%2").arg(m_frameWidth).arg(m_frameHeight), "-i", m_device, "-vf",
-                                    "select='eq(n,45)'", "-frames:v", "1", "-q:v", "4", m_snapshotPath});
+    m_photographer.start(m_ffmpeg, QStringList{"-y"} + input()
+                                       + QStringList{"-vf", "select='eq(n,45)'", "-frames:v", "1", "-q:v", "4", m_snapshotPath});
     m_timeout.start();
 }
 
@@ -209,7 +292,6 @@ bool Camera::calibrate(double x, double y, double width, double height) {
         return false;
     load();
     set(Idle);
-    read();
     return m_enabled;
 }
 

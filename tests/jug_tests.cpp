@@ -305,7 +305,7 @@ private slots:
         QTemporaryDir dir;
         Backend backend(dir.filePath("state.json"), [] { return QDate(2026, 1, 1); });
         // Close to the estimate: a wobble, not a pour.
-        backend.cameraSaw(0.96);
+        backend.cameraSaw(0.98);
         QCOMPARE(backend.waterMl(), 3500);
         QVERIFY(!backend.canUndo());
         // Lower: that water went through the pump and the filter.
@@ -510,6 +510,61 @@ private slots:
         QTRY_COMPARE(levels.count(), 1);
         QVERIFY(camera.percent() < 30);
         QCOMPARE(readCatalog(dir.filePath("camera.json")).value("yFull").toInt(), 380);
+    }
+
+    void cameraWatchesAndFollowsTheLevel() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("camera.json"),
+                      R"({"device": "/dev/video9", "width": 1920, "height": 1080, "x": 800, "w": 100,
+                          "yFull": 400, "yEmpty": 700})"));
+        // Pictures of a tank at rest half full, then one of a hand in the way,
+        // then at rest a quarter full. The camera stays open afterwards.
+        const int width = 100, height = 700 - 365 + 1;
+        auto tank = [&](int surfaceRow) {
+            QByteArray frame(width * height, char(90));
+            for (int y = surfaceRow - 365; y < height; ++y)
+                memset(frame.data() + y * width, 30, width);
+            return frame;
+        };
+        const QByteArray half = tank(550), quarter = tank(625), hand(width * height, char(8));
+        QVERIFY(write(dir.filePath("frames"), half + half + half + half + half + hand + quarter + quarter + quarter));
+        const QString ffmpeg = dir.filePath("ffmpeg");
+        QVERIFY(write(ffmpeg, "#!/bin/bash\necho \"$@\" > '" + dir.path().toUtf8() + "/asked'\ncat '"
+                                  + dir.filePath("frames").toUtf8() + "'\nexec sleep 30\n"));
+        QFile::setPermissions(ffmpeg, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+
+        Camera camera(dir.filePath("camera.json"), ffmpeg);
+        QList<int> seen;
+        connect(&camera, &Camera::levelRead, this, [&](double level) { seen << qRound(level * 100); });
+        camera.watch();
+        // Watching again while it runs starts nothing new.
+        camera.watch();
+        QTRY_VERIFY(seen.contains(25));
+        // The first two pictures were warm-up, so half was seen once, from
+        // three; the hand and the frames mixed with it were never a level.
+        QCOMPARE(seen, (QList<int>{50, 25}));
+        QCOMPARE(camera.state(), Camera::Seen);
+        QFile asked(dir.filePath("asked"));
+        QVERIFY(asked.open(QIODevice::ReadOnly));
+        QVERIFY(asked.readAll().contains("fps=1,format=gray,crop=100:336:800:365"));
+
+        // Lending the webcam to the aiming picture ends the watch.
+        camera.stopWatching();
+        QCOMPARE(camera.state(), Camera::Seen);
+    }
+
+    void cameraSaysWhenTheWatchEnds() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("camera.json"),
+                      R"({"device": "/dev/video9", "width": 1920, "height": 1080, "x": 800, "w": 100,
+                          "yFull": 400, "yEmpty": 700})"));
+        const QString ffmpeg = dir.filePath("ffmpeg");
+        QVERIFY(write(ffmpeg, "#!/bin/bash\necho '/dev/video9: No such device' >&2\nexit 1\n"));
+        QFile::setPermissions(ffmpeg, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        Camera camera(dir.filePath("camera.json"), ffmpeg);
+        camera.watch();
+        QTRY_COMPARE(camera.state(), Camera::Failed);
+        QCOMPARE(camera.error(), QString("/dev/video9: No such device"));
     }
 
     void themeFallsBack() {

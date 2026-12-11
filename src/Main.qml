@@ -37,20 +37,20 @@ ApplicationWindow {
     Shortcut { sequence: "R"; enabled: !aim.opened; onActivated: backend.refill() }
     Shortcut { sequence: "C"; enabled: !aim.opened; onActivated: backend.charged() }
     Shortcut { sequence: "F"; enabled: !aim.opened; onActivated: backend.newFilter() }
-    Shortcut { sequence: "V"; enabled: camera.enabled && !aim.opened; onActivated: camera.read() }
     Shortcut { sequence: "A"; enabled: !aim.opened; onActivated: aim.open() }
-
-    // The camera has no event for "the water moved", so it looks once a
-    // minute, and only while the window is open.
-    Timer {
-        interval: 60000
-        repeat: true
-        triggeredOnStart: true
-        running: camera.enabled && win.visible
-        onTriggered: camera.read()
-    }
     Shortcut { sequences: [StandardKey.Undo]; onActivated: backend.undo() }
     Shortcut { sequences: [StandardKey.Redo]; onActivated: backend.redo() }
+
+    // The camera watches for as long as the window is open. Starting it again
+    // does nothing while it runs, so this also brings it back after it was
+    // unplugged, busy, or lent to the aiming picture.
+    Timer {
+        interval: 10000
+        repeat: true
+        triggeredOnStart: true
+        running: camera.enabled && win.visible && !aim.opened
+        onTriggered: camera.watch()
+    }
 
     // One level: a tall bar that drains, its percentage, and what that means.
     component Gauge: ColumnLayout {
@@ -278,7 +278,6 @@ ApplicationWindow {
                     { keys: "R", action: qsTr("Tank refilled") },
                     { keys: "C", action: qsTr("Battery fully charged") },
                     { keys: "F", action: qsTr("New filter fitted") },
-                    { keys: "V", action: qsTr("Read the camera now") },
                     { keys: "A", action: qsTr("Aim the camera at the tank") },
                     { keys: "Ctrl+Z", action: qsTr("Undo") },
                     { keys: "Ctrl+Shift+Z", action: qsTr("Redo") },

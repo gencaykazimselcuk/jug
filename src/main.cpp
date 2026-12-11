@@ -17,32 +17,39 @@
 #include "theme.h"
 #include "translator.h"
 
-// `jug read` reads the camera once and prints what it saw, with no window:
-// the way to check the camera's aim and calibration from a terminal.
-static int readOnce(int argc, char *argv[]) {
+// `jug read` reads the camera once and prints what it saw, and `jug watch`
+// keeps printing as the level settles, with no window: the way to check the
+// camera's aim and calibration from a terminal.
+static int readCamera(int argc, char *argv[], bool watch) {
     QCoreApplication app(argc, argv);
     app.setApplicationName("jug");
     Camera camera;
     if (!camera.enabled()) {
-        fprintf(stderr, "no calibration in ~/.config/jug/camera.json\n");
+        fprintf(stderr, "no calibration in ~/.config/jug/camera.json; aim the camera with A in the app\n");
         return 1;
     }
-    QObject::connect(&camera, &Camera::changed, &app, [&] {
-        if (camera.state() == Camera::Seen)
-            printf("water at %d%%\n", camera.percent());
-        else if (camera.state() == Camera::NotSeen)
-            fprintf(stderr, "no water line in view\n");
-        else
-            fprintf(stderr, "camera not working: %s\n", qPrintable(camera.error()));
-        app.exit(camera.state() == Camera::Seen ? 0 : 1);
+    QObject::connect(&camera, &Camera::levelRead, &app, [&](double level) {
+        printf("water at %d%%\n", qRound(level * 100));
+        fflush(stdout);
     });
-    camera.read();
+    QObject::connect(&camera, &Camera::changed, &app, [&] {
+        if (camera.state() == Camera::NotSeen)
+            fprintf(stderr, "no water line in view\n");
+        else if (camera.state() == Camera::Failed)
+            fprintf(stderr, "camera not working: %s\n", qPrintable(camera.error()));
+        if (!watch || camera.state() == Camera::Failed)
+            app.exit(camera.state() == Camera::Seen ? 0 : 1);
+    });
+    if (watch)
+        camera.watch();
+    else
+        camera.read();
     return app.exec();
 }
 
 int main(int argc, char *argv[]) {
-    if (argc == 2 && qstrcmp(argv[1], "read") == 0)
-        return readOnce(argc, argv);
+    if (argc == 2 && (qstrcmp(argv[1], "read") == 0 || qstrcmp(argv[1], "watch") == 0))
+        return readCamera(argc, argv, qstrcmp(argv[1], "watch") == 0);
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("jug");

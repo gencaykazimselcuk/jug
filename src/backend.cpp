@@ -83,9 +83,9 @@ void Backend::newFilter() {
 
 void Backend::cameraSaw(double level) {
     const int seen = std::clamp(qRound(level * TankMl / 10) * 10, 0, int(TankMl));
-    // The reading wobbles by a few percent, and each wobble counted as a pour
-    // would wear the filter and battery down for nothing.
-    if (std::abs(seen - m_state.waterMl) < 200)
+    // The reading wobbles a little, and each wobble counted as a pour would
+    // wear the filter and battery down for nothing.
+    if (std::abs(seen - m_state.waterMl) < 100)
         return;
     if (seen < m_state.waterMl) {
         pour(m_state.waterMl - seen);

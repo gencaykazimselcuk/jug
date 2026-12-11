@@ -5,8 +5,10 @@
 #include <QPair>
 #include <QProcess>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <QUrl>
+#include <optional>
 
 // Reads the tank's water level from a webcam pointed at the backlit jug. It
 // reads only once a calibration file says where the tank is in the picture.
@@ -39,6 +41,12 @@ public:
     // Takes two pictures a moment apart; a level counts only when both agree,
     // so a hand or a jug in motion is never read as water.
     Q_INVOKABLE void read();
+    // Keeps the camera open and reads a picture every second, so the level
+    // follows the jug as it is poured. The webcam serves one program at a
+    // time, so nothing else can use it meanwhile. Does nothing when already
+    // watching.
+    Q_INVOKABLE void watch();
+    Q_INVOKABLE void stopWatching();
     // Takes one whole picture for the user to mark the tank on.
     Q_INVOKABLE void takeSnapshot();
     // Where the tank is, as fractions of the picture: the box's top is the
@@ -56,6 +64,11 @@ signals:
 
 private:
     void load();
+    QStringList input() const;
+    QString crop();
+    std::optional<double> surface(const QByteArray &frame) const;
+    void accept(double rows);
+    void streamed();
     bool save();
     void readFinished(int exitCode, QProcess::ExitStatus status);
     void snapshotFinished(int exitCode, QProcess::ExitStatus status);
@@ -67,8 +80,12 @@ private:
     QString m_device = "/dev/video0";
     int m_frameWidth = 1920, m_frameHeight = 1080, m_x = 0, m_width = 0, m_yFull = 0, m_yEmpty = 0;
     QList<QPair<int, int>> m_ignore;
-    QProcess m_reader, m_photographer;
-    QTimer m_timeout;
+    QProcess m_reader, m_photographer, m_stream;
+    QTimer m_timeout, m_stall;
+    QByteArray m_buffer;
+    QList<double> m_recent;
+    int m_warmUp = 0;
+    bool m_stopping = false;
     bool m_snapshotWanted = false, m_learnFull = false;
     int m_stripTop = 0;
     int m_snapshots = 0;
