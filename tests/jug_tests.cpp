@@ -10,10 +10,13 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include "backend.h"
+#include "camera.h"
+#include "waterline.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -298,6 +301,135 @@ private slots:
         QVERIFY(!backend.saveError().isEmpty());
     }
 
+    void cameraReadingCorrectsTheEstimate() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("state.json"), [] { return QDate(2026, 1, 1); });
+        // Close to the estimate: a wobble, not a pour.
+        backend.cameraSaw(0.96);
+        QCOMPARE(backend.waterMl(), 3500);
+        QVERIFY(!backend.canUndo());
+        // Lower: that water went through the pump and the filter.
+        backend.cameraSaw(0.5);
+        QCOMPARE(backend.waterMl(), 1750);
+        QCOMPARE(backend.batteryMlLeft(), Backend::BatteryMl - 1750);
+        QCOMPARE(backend.filterMlLeft(), Backend::FilterMl - 1750);
+        // Higher: a refill, which wears nothing.
+        backend.cameraSaw(0.9);
+        QCOMPARE(backend.waterMl(), 3150);
+        QCOMPARE(backend.filterMlLeft(), Backend::FilterMl - 1750);
+    }
+
+    void waterlineFindsALevelEdge() {
+        // Lit plastic above, water below, with the surface at row 300 of 401.
+        const int width = 100, height = 401;
+        QByteArray strip(width * height, char(90));
+        for (int y = 300; y < height; ++y)
+            memset(strip.data() + y * width, 30, width);
+        const auto level = Waterline::level(strip, width);
+        QVERIFY(level.has_value());
+        QVERIFY(std::abs(*level - 0.25) < 0.02);
+        // The same edge inside a range known to hold a fixed line is not water.
+        QVERIFY(!Waterline::level(strip, width, {{280, 320}}).has_value());
+    }
+
+    void waterlineIgnoresWhatIsNotLevelOrNotLit() {
+        const int width = 100, height = 401;
+        // Evenly lit, or dark all the way down: nothing to see.
+        QVERIFY(!Waterline::level(QByteArray(width * height, char(90)), width).has_value());
+        QVERIFY(!Waterline::level(QByteArray(width * height, char(8)), width).has_value());
+        // A slanted dark band, as the handle is, crosses each column elsewhere.
+        QByteArray handle(width * height, char(90));
+        for (int x = 0; x < width; ++x)
+            for (int y = 150 + x; y < 220 + x; ++y)
+                handle[y * width + x] = char(6);
+        QVERIFY(!Waterline::level(handle, width).has_value());
+        // A lamp's glow fading out over many rows is not an edge either.
+        QByteArray fade(width * height, char(0));
+        for (int y = 0; y < height; ++y)
+            memset(fade.data() + y * width, 120 - y * 100 / height, width);
+        QVERIFY(!Waterline::level(fade, width).has_value());
+    }
+
+    void waterlineReadsARealTank() {
+        // Two frames of the backlit jug about a fifth full, and one of it
+        // unlit, where only the window sill behind it draws a line.
+        // The lid's edge, the sill, and the jug's base are lines that never move.
+        const QList<QPair<int, int>> fixedLines{{0, 45}, {240, 280}, {590, 612}};
+        QFile lit(QFINDTESTDATA("data/tank-100x613x2.gray"));
+        QVERIFY(lit.open(QIODevice::ReadOnly));
+        const QByteArray frames = lit.readAll();
+        for (const QByteArray &frame : {frames.left(61300), frames.mid(61300)}) {
+            const auto level = Waterline::level(frame, 100, fixedLines);
+            QVERIFY(level.has_value());
+            QVERIFY2(*level > 0.2 && *level < 0.3, qPrintable(QString::number(*level)));
+        }
+        QFile unlit(QFINDTESTDATA("data/unlit-100x613.gray"));
+        QVERIFY(unlit.open(QIODevice::ReadOnly));
+        QVERIFY(!Waterline::level(unlit.readAll(), 100, fixedLines).has_value());
+    }
+
+    void cameraIsOffWithoutACalibration() {
+        QTemporaryDir dir;
+        Camera camera(dir.filePath("camera.json"));
+        QVERIFY(!camera.enabled());
+        QSignalSpy changes(&camera, &Camera::changed);
+        camera.read();
+        QCOMPARE(changes.count(), 0);
+    }
+
+    void cameraReadsTheLevelThroughFfmpeg() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("camera.json"),
+                      R"({"device": "/dev/video9", "width": 1920, "height": 1080, "x": 860, "w": 100,
+                          "yFull": 345, "yEmpty": 957, "ignore": [[345, 390], [585, 625], [935, 957]]})"));
+        // An ffmpeg that answers with the saved frames, and notes how it was asked.
+        const QString ffmpeg = dir.filePath("ffmpeg");
+        QVERIFY(write(ffmpeg, "#!/bin/bash\necho \"$@\" > '" + dir.path().toUtf8() + "/asked'\ncat '"
+                                  + QFINDTESTDATA("data/tank-100x613x2.gray").toUtf8() + "'\n"));
+        QFile::setPermissions(ffmpeg, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+
+        Camera camera(dir.filePath("camera.json"), ffmpeg);
+        QVERIFY(camera.enabled());
+        QSignalSpy levels(&camera, &Camera::levelRead);
+        camera.read();
+        QTRY_COMPARE(levels.count(), 1);
+        QCOMPARE(camera.state(), Camera::Seen);
+        QVERIFY2(camera.percent() >= 22 && camera.percent() <= 28, qPrintable(QString::number(camera.percent())));
+        QFile asked(dir.filePath("asked"));
+        QVERIFY(asked.open(QIODevice::ReadOnly));
+        const QByteArray arguments = asked.readAll();
+        QVERIFY(arguments.contains("-i /dev/video9"));
+        QVERIFY(arguments.contains("crop=100:613:860:345"));
+    }
+
+    void cameraSaysWhenItCannotSeeOrCannotRun() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("camera.json"),
+                      R"({"device": "/dev/video9", "width": 1920, "height": 1080, "x": 860, "w": 100,
+                          "yFull": 345, "yEmpty": 957, "ignore": [[345, 390], [585, 625], [935, 957]]})"));
+        const QString ffmpeg = dir.filePath("ffmpeg");
+        const QByteArray unlit = QFINDTESTDATA("data/unlit-100x613.gray").toUtf8();
+        QVERIFY(write(ffmpeg, "#!/bin/bash\ncat '" + unlit + "' '" + unlit + "'\n"));
+        QFile::setPermissions(ffmpeg, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        {
+            Camera camera(dir.filePath("camera.json"), ffmpeg);
+            QSignalSpy levels(&camera, &Camera::levelRead);
+            camera.read();
+            QTRY_COMPARE(camera.state(), Camera::NotSeen);
+            QCOMPARE(levels.count(), 0);
+        }
+        QVERIFY(write(ffmpeg, "#!/bin/bash\necho 'chatter' >&2\necho '/dev/video9: Device or resource busy' >&2\nexit 1\n"));
+        {
+            Camera camera(dir.filePath("camera.json"), ffmpeg);
+            camera.read();
+            QTRY_COMPARE(camera.state(), Camera::Failed);
+            QCOMPARE(camera.error(), QString("/dev/video9: Device or resource busy"));
+        }
+        Camera missing(dir.filePath("camera.json"), dir.filePath("no-such-ffmpeg"));
+        missing.read();
+        QTRY_COMPARE(missing.state(), Camera::Failed);
+    }
+
     void themeFallsBack() {
         QTemporaryDir dir;
         Theme theme(dir.path());
@@ -492,6 +624,8 @@ private slots:
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
         Backend backend(dir.filePath("state.json"), [] { return QDate(2026, 1, 1); });
+        // No calibration: the window test never touches a webcam.
+        Camera camera(dir.filePath("camera.json"));
 
         QQmlApplicationEngine engine;
         QStringList warnings;
@@ -502,6 +636,7 @@ private slots:
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("camera", &camera);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());

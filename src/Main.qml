@@ -37,6 +37,17 @@ ApplicationWindow {
     Shortcut { sequence: "R"; onActivated: backend.refill() }
     Shortcut { sequence: "C"; onActivated: backend.charged() }
     Shortcut { sequence: "F"; onActivated: backend.newFilter() }
+    Shortcut { sequence: "V"; enabled: camera.enabled; onActivated: camera.read() }
+
+    // The camera has no event for "the water moved", so it looks once a
+    // minute, and only while the window is open.
+    Timer {
+        interval: 60000
+        repeat: true
+        triggeredOnStart: true
+        running: camera.enabled && win.visible
+        onTriggered: camera.read()
+    }
     Shortcut { sequences: [StandardKey.Undo]; onActivated: backend.undo() }
     Shortcut { sequences: [StandardKey.Redo]; onActivated: backend.redo() }
 
@@ -211,6 +222,20 @@ ApplicationWindow {
             }
 
             Label {
+                objectName: "camera"
+                Layout.fillWidth: true
+                visible: camera.enabled && camera.state !== 0
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: camera.state === 1 ? qsTr("Camera sees the water at %1%").arg(camera.percent)
+                    : camera.state === 2 ? qsTr("Camera can't see the water line. Showing the estimate.")
+                    : qsTr("Camera not working: %1").arg(camera.error)
+                color: camera.state === 3 ? theme.colors.red : theme.foreground
+                opacity: camera.state === 3 ? 1 : 0.6
+                font.pixelSize: 13
+            }
+
+            Label {
                 objectName: "note"
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
@@ -252,6 +277,7 @@ ApplicationWindow {
                     { keys: "R", action: qsTr("Tank refilled") },
                     { keys: "C", action: qsTr("Battery fully charged") },
                     { keys: "F", action: qsTr("New filter fitted") },
+                    { keys: "V", action: qsTr("Read the camera now") },
                     { keys: "Ctrl+Z", action: qsTr("Undo") },
                     { keys: "Ctrl+Shift+Z", action: qsTr("Redo") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },

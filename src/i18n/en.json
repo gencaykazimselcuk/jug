@@ -1,10 +1,19 @@
 {
   "%1 L left": "%1 L left",
   "%1%": "%1%",
-  "%Ln days left": { "one": "%Ln day left", "other": "%Ln days left" },
-  "%Ln glasses left": { "one": "%Ln glass left", "other": "%Ln glasses left" },
+  "%Ln days left": {
+    "one": "%Ln day left",
+    "other": "%Ln days left"
+  },
+  "%Ln glasses left": {
+    "one": "%Ln glass left",
+    "other": "%Ln glasses left"
+  },
   "Battery": "Battery",
   "Battery fully charged": "Battery fully charged",
+  "Camera can't see the water line. Showing the estimate.": "Camera can't see the water line. Showing the estimate.",
+  "Camera not working: %1": "Camera not working: %1",
+  "Camera sees the water at %1%": "Camera sees the water at %1%",
   "Charged": "Charged",
   "Could not save to %1": "Could not save to %1",
   "Estimates from what you log. Press ? for the shortcuts.": "Estimates from what you log. Press ? for the shortcuts.",
@@ -15,6 +24,7 @@
   "Pour a glass": "Pour a glass",
   "Pour a glass (430 ml)": "Pour a glass (430 ml)",
   "Quit": "Quit",
+  "Read the camera now": "Read the camera now",
   "Redo": "Redo",
   "Refill": "Refill",
   "Show or hide the shortcuts": "Show or hide the shortcuts",

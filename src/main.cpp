@@ -10,12 +10,40 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
+#include <cstdio>
 
 #include "backend.h"
+#include "camera.h"
 #include "theme.h"
 #include "translator.h"
 
+// `jug read` reads the camera once and prints what it saw, with no window:
+// the way to check the camera's aim and calibration from a terminal.
+static int readOnce(int argc, char *argv[]) {
+    QCoreApplication app(argc, argv);
+    app.setApplicationName("jug");
+    Camera camera;
+    if (!camera.enabled()) {
+        fprintf(stderr, "no calibration in ~/.config/jug/camera.json\n");
+        return 1;
+    }
+    QObject::connect(&camera, &Camera::changed, &app, [&] {
+        if (camera.state() == Camera::Seen)
+            printf("water at %d%%\n", camera.percent());
+        else if (camera.state() == Camera::NotSeen)
+            fprintf(stderr, "no water line in view\n");
+        else
+            fprintf(stderr, "camera not working: %s\n", qPrintable(camera.error()));
+        app.exit(camera.state() == Camera::Seen ? 0 : 1);
+    });
+    camera.read();
+    return app.exec();
+}
+
 int main(int argc, char *argv[]) {
+    if (argc == 2 && qstrcmp(argv[1], "read") == 0)
+        return readOnce(argc, argv);
+
     QGuiApplication app(argc, argv);
     app.setApplicationName("jug");
     app.setApplicationVersion("0.1.0");
@@ -37,13 +65,18 @@ int main(int argc, char *argv[]) {
     // A look at the window presses keys, which must not log pours in the
     // user's own state, so it works on a throwaway one.
     QTemporaryDir lookState;
-    Backend backend(qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT") ? lookState.filePath("state.json") : QString());
+    const bool look = qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT");
+    Backend backend(look ? lookState.filePath("state.json") : QString());
+    // No calibration there, so a look never switches the webcam on.
+    Camera camera(look ? lookState.filePath("camera.json") : QString());
+    QObject::connect(&camera, &Camera::levelRead, &backend, &Backend::cameraSaw);
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("camera", &camera);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

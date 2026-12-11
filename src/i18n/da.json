@@ -1,10 +1,19 @@
 {
   "%1 L left": "%1 L tilbage",
   "%1%": "%1 %",
-  "%Ln days left": { "one": "%Ln dag tilbage", "other": "%Ln dage tilbage" },
-  "%Ln glasses left": { "one": "%Ln glas tilbage", "other": "%Ln glas tilbage" },
+  "%Ln days left": {
+    "one": "%Ln dag tilbage",
+    "other": "%Ln dage tilbage"
+  },
+  "%Ln glasses left": {
+    "one": "%Ln glas tilbage",
+    "other": "%Ln glas tilbage"
+  },
   "Battery": "Batteri",
   "Battery fully charged": "Batteriet er fuldt opladet",
+  "Camera can't see the water line. Showing the estimate.": "Kameraet kan ikke se vandlinjen. Viser skønnet.",
+  "Camera not working: %1": "Kameraet virker ikke: %1",
+  "Camera sees the water at %1%": "Kameraet ser vandet ved %1 %",
   "Charged": "Opladet",
   "Could not save to %1": "Kunne ikke gemme i %1",
   "Estimates from what you log. Press ? for the shortcuts.": "Skøn ud fra det, du registrerer. Tryk på ? for genvejene.",
@@ -15,6 +24,7 @@
   "Pour a glass": "Hæld et glas op",
   "Pour a glass (430 ml)": "Hæld et glas op (430 ml)",
   "Quit": "Afslut",
+  "Read the camera now": "Aflæs kameraet nu",
   "Redo": "Gentag",
   "Refill": "Fyld op",
   "Show or hide the shortcuts": "Vis eller skjul genvejene",

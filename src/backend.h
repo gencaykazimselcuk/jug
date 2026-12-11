@@ -60,6 +60,11 @@ public:
     // the window asks for this when it comes to the front.
     Q_INVOKABLE void refresh() { emit changed(); }
 
+    // What the camera saw of the tank, 0 to 1. A level close to the estimate
+    // changes nothing; a lower one is water that was poured, and a higher one
+    // a refill.
+    void cameraSaw(double level);
+
 signals:
     void changed();
 

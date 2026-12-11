@@ -8,6 +8,7 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <algorithm>
+#include <cstdlib>
 
 namespace {
 
@@ -77,6 +78,21 @@ void Backend::newFilter() {
     next.filterUsedMl = 0;
     next.filterSince = m_today();
     apply(next);
+}
+
+void Backend::cameraSaw(double level) {
+    const int seen = std::clamp(qRound(level * TankMl / 10) * 10, 0, int(TankMl));
+    // The reading wobbles by a few percent, and each wobble counted as a pour
+    // would wear the filter and battery down for nothing.
+    if (std::abs(seen - m_state.waterMl) < 200)
+        return;
+    if (seen < m_state.waterMl) {
+        pour(m_state.waterMl - seen);
+    } else {
+        State next = m_state;
+        next.waterMl = seen;
+        apply(next);
+    }
 }
 
 void Backend::undo() {
