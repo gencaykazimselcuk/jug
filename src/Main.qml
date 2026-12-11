@@ -32,7 +32,7 @@ ApplicationWindow {
 
     Shortcut { sequence: "?"; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Q"; onActivated: Qt.quit() }
-    Shortcut { sequence: "Space"; onActivated: backend.pour(250) }
+    Shortcut { sequence: "Space"; onActivated: backend.pour(430) }
     Shortcut { sequence: "B"; onActivated: backend.pour(500) }
     Shortcut { sequence: "R"; onActivated: backend.refill() }
     Shortcut { sequence: "C"; onActivated: backend.charged() }
@@ -180,7 +180,7 @@ ApplicationWindow {
                     text: qsTr("Pour a glass")
                     highlighted: true
                     enabled: backend.waterMl > 0
-                    onClicked: backend.pour(250)
+                    onClicked: backend.pour(430)
                     // A highlighted button colors its caption by Material's own
                     // rule, not Material.foreground, so it can't read on every accent.
                     contentItem: Label {
@@ -247,7 +247,7 @@ ApplicationWindow {
 
             Repeater {
                 model: [
-                    { keys: "Space", action: qsTr("Pour a glass (250 ml)") },
+                    { keys: "Space", action: qsTr("Pour a glass (430 ml)") },
                     { keys: "B", action: qsTr("Pour a bottle (500 ml)") },
                     { keys: "R", action: qsTr("Tank refilled") },
                     { keys: "C", action: qsTr("Battery fully charged") },

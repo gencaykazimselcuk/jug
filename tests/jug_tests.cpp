@@ -173,7 +173,7 @@ private slots:
         QTemporaryDir dir;
         Backend backend(dir.filePath("state.json"), [] { return QDate(2026, 1, 1); });
         QCOMPARE(backend.waterPercent(), 100);
-        QCOMPARE(backend.glassesLeft(), 14);
+        QCOMPARE(backend.glassesLeft(), 8);
         QCOMPARE(backend.batteryPercent(), 100);
         QCOMPARE(backend.filterPercent(), 100);
         QCOMPARE(backend.filterDaysLeft(), 90);
@@ -516,20 +516,20 @@ private slots:
         };
         QCOMPARE(text("waterPercent"), QString("100%"));
         QCOMPARE(text("waterDetail"), QString("3.5 L left"));
-        QCOMPARE(text("waterSub"), QString("14 glasses left"));
+        QCOMPARE(text("waterSub"), QString("8 glasses left"));
         QCOMPARE(text("batteryDetail"), QString("105 L left"));
         QCOMPARE(text("filterSub"), QString("90 days left"));
 
         QTest::keyClick(window, Qt::Key_Space);
-        QCOMPARE(text("waterPercent"), QString("93%"));
-        QCOMPARE(text("waterDetail"), QString("3.3 L left"));
-        QCOMPARE(text("waterSub"), QString("13 glasses left"));
+        QCOMPARE(text("waterPercent"), QString("88%"));
+        QCOMPARE(text("waterDetail"), QString("3.1 L left"));
+        QCOMPARE(text("waterSub"), QString("7 glasses left"));
         QTest::keyClick(window, Qt::Key_B);
-        QCOMPARE(backend.waterMl(), 2750);
+        QCOMPARE(backend.waterMl(), 2570);
         QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
-        QCOMPARE(backend.waterMl(), 3250);
+        QCOMPARE(backend.waterMl(), 3070);
         QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
-        QCOMPARE(backend.waterMl(), 2750);
+        QCOMPARE(backend.waterMl(), 2570);
         QTest::keyClick(window, Qt::Key_R);
         QCOMPARE(text("waterPercent"), QString("100%"));
         QTest::keyClick(window, Qt::Key_C);
@@ -544,7 +544,7 @@ private slots:
                  theme.accentForeground());
 
         // An empty tank has nothing to pour, and one glass reads in the singular.
-        backend.pour(3250);
+        backend.pour(3070);
         QCOMPARE(text("waterSub"), QString("1 glass left"));
         QTest::mouseClick(window, Qt::LeftButton, {}, button->mapToScene(QPointF(20, 20)).toPoint());
         QCOMPARE(text("waterPercent"), QString("0%"));

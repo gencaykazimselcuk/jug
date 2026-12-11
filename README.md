@@ -18,7 +18,7 @@ These are estimates. They drift if a pour goes unlogged; a refill, a charge or a
 
 | Key | Action |
 | --- | --- |
-| Space | Pour a glass (250 ml) |
+| Space | Pour a glass (430 ml) |
 | B | Pour a bottle (500 ml) |
 | R | Tank refilled |
 | C | Battery fully charged |

@@ -27,7 +27,7 @@ public:
     // 30 days at 101 to 135 oz a day" (3 to 4 L), so one charge is taken as
     // thirty full tanks.
     static constexpr int TankMl = 3500;
-    static constexpr int GlassMl = 250;
+    static constexpr int GlassMl = 430;
     static constexpr int BatteryMl = 105000;
     static constexpr int FilterMl = 757000;
     static constexpr int FilterDays = 90;
