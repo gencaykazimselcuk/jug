@@ -32,12 +32,13 @@ ApplicationWindow {
 
     Shortcut { sequence: "?"; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Q"; onActivated: Qt.quit() }
-    Shortcut { sequence: "Space"; onActivated: backend.pour(430) }
-    Shortcut { sequence: "B"; onActivated: backend.pour(500) }
-    Shortcut { sequence: "R"; onActivated: backend.refill() }
-    Shortcut { sequence: "C"; onActivated: backend.charged() }
-    Shortcut { sequence: "F"; onActivated: backend.newFilter() }
-    Shortcut { sequence: "V"; enabled: camera.enabled; onActivated: camera.read() }
+    Shortcut { sequence: "Space"; enabled: !aim.opened; onActivated: backend.pour(430) }
+    Shortcut { sequence: "B"; enabled: !aim.opened; onActivated: backend.pour(500) }
+    Shortcut { sequence: "R"; enabled: !aim.opened; onActivated: backend.refill() }
+    Shortcut { sequence: "C"; enabled: !aim.opened; onActivated: backend.charged() }
+    Shortcut { sequence: "F"; enabled: !aim.opened; onActivated: backend.newFilter() }
+    Shortcut { sequence: "V"; enabled: camera.enabled && !aim.opened; onActivated: camera.read() }
+    Shortcut { sequence: "A"; enabled: !aim.opened; onActivated: aim.open() }
 
     // The camera has no event for "the water moved", so it looks once a
     // minute, and only while the window is open.
@@ -278,6 +279,7 @@ ApplicationWindow {
                     { keys: "C", action: qsTr("Battery fully charged") },
                     { keys: "F", action: qsTr("New filter fitted") },
                     { keys: "V", action: qsTr("Read the camera now") },
+                    { keys: "A", action: qsTr("Aim the camera at the tank") },
                     { keys: "Ctrl+Z", action: qsTr("Undo") },
                     { keys: "Ctrl+Shift+Z", action: qsTr("Redo") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
@@ -294,6 +296,140 @@ ApplicationWindow {
                         font.bold: true
                     }
                     Label { text: modelData.action }
+                }
+            }
+        }
+    }
+
+    // Shows what the camera sees, for the user to mark the tank on: the jug
+    // rarely goes back to the exact spot after a refill.
+    Popup {
+        id: aim
+        objectName: "aim"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        focus: true
+        padding: 24
+        closePolicy: Popup.CloseOnEscape
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+        onAboutToShow: {
+            box.visible = false
+            camera.takeSnapshot()
+        }
+
+        function save() {
+            if (box.visible && camera.calibrate(box.x / picture.width, box.y / picture.height,
+                                                box.width / picture.width, box.height / picture.height))
+                aim.close()
+        }
+
+        Shortcut { sequences: ["Return", "Enter"]; enabled: aim.opened; onActivated: aim.save() }
+
+        ColumnLayout {
+            spacing: 16
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            Label {
+                Layout.fillWidth: true
+                Layout.maximumWidth: picture.width
+                wrapMode: Text.WordWrap
+                text: qsTr("Drag a box over the tank: its top at the full mark, its bottom at the tank's floor, clear of the handle.")
+            }
+
+            // Sixteen to nine, as the camera's picture is, so a place in the
+            // box is the same place in the picture.
+            Rectangle {
+                id: picture
+                Layout.preferredWidth: Math.min(win.width - 96, (win.height - 240) * 16 / 9)
+                Layout.preferredHeight: Layout.preferredWidth * 9 / 16
+                color: theme.colors.selection
+                radius: Math.min(4, theme.radius)
+                clip: true
+                // The picture is not text: it stays as the camera sees it.
+                LayoutMirroring.enabled: false
+
+                Image {
+                    anchors.fill: parent
+                    source: camera.snapshot
+                    cache: false
+                    fillMode: Image.Stretch
+                }
+
+                Label {
+                    objectName: "aimStatus"
+                    anchors.centerIn: parent
+                    width: parent.width - 32
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    visible: camera.snapshot.toString() === ""
+                    text: camera.snapshotError !== "" ? qsTr("Camera not working: %1").arg(camera.snapshotError)
+                                                      : qsTr("Taking a picture…")
+                    color: camera.snapshotError !== "" ? theme.colors.red : theme.foreground
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: camera.snapshot.toString() !== ""
+                    property real startX: 0
+                    property real startY: 0
+                    function stretch(mouse) {
+                        const x = Math.max(0, Math.min(width, mouse.x)), y = Math.max(0, Math.min(height, mouse.y))
+                        box.x = Math.min(startX, x)
+                        box.y = Math.min(startY, y)
+                        box.width = Math.abs(x - startX)
+                        box.height = Math.abs(y - startY)
+                    }
+                    onPressed: mouse => {
+                        startX = mouse.x
+                        startY = mouse.y
+                        stretch(mouse)
+                        box.visible = true
+                    }
+                    onPositionChanged: mouse => stretch(mouse)
+                }
+
+                Rectangle {
+                    id: box
+                    objectName: "aimBox"
+                    visible: false
+                    color: "transparent"
+                    border.color: theme.accent
+                    border.width: 2
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                Item { Layout.fillWidth: true }
+                Button {
+                    text: qsTr("Cancel")
+                    flat: true
+                    Material.roundedScale: theme.radius
+                    onClicked: aim.close()
+                }
+                Button {
+                    id: saveButton
+                    objectName: "aimSave"
+                    text: qsTr("Save")
+                    highlighted: true
+                    enabled: box.visible && box.width > 8 && box.height > 24
+                    Material.roundedScale: theme.radius
+                    onClicked: aim.save()
+                    contentItem: Label {
+                        text: saveButton.text
+                        font: saveButton.font
+                        color: saveButton.enabled ? theme.accentForeground : theme.foreground
+                        opacity: saveButton.enabled ? 1 : 0.4
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
                 }
             }
         }

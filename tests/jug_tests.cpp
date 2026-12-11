@@ -381,7 +381,7 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(write(dir.filePath("camera.json"),
                       R"({"device": "/dev/video9", "width": 1920, "height": 1080, "x": 860, "w": 100,
-                          "yFull": 345, "yEmpty": 957, "ignore": [[345, 390], [585, 625], [935, 957]]})"));
+                          "yFull": 380, "yEmpty": 957, "ignore": [[345, 390], [585, 625], [935, 957]]})"));
         // An ffmpeg that answers with the saved frames, and notes how it was asked.
         const QString ffmpeg = dir.filePath("ffmpeg");
         QVERIFY(write(ffmpeg, "#!/bin/bash\necho \"$@\" > '" + dir.path().toUtf8() + "/asked'\ncat '"
@@ -406,7 +406,7 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(write(dir.filePath("camera.json"),
                       R"({"device": "/dev/video9", "width": 1920, "height": 1080, "x": 860, "w": 100,
-                          "yFull": 345, "yEmpty": 957, "ignore": [[345, 390], [585, 625], [935, 957]]})"));
+                          "yFull": 380, "yEmpty": 957, "ignore": [[345, 390], [585, 625], [935, 957]]})"));
         const QString ffmpeg = dir.filePath("ffmpeg");
         const QByteArray unlit = QFINDTESTDATA("data/unlit-100x613.gray").toUtf8();
         QVERIFY(write(ffmpeg, "#!/bin/bash\ncat '" + unlit + "' '" + unlit + "'\n"));
@@ -428,6 +428,88 @@ private slots:
         Camera missing(dir.filePath("camera.json"), dir.filePath("no-such-ffmpeg"));
         missing.read();
         QTRY_COMPARE(missing.state(), Camera::Failed);
+    }
+
+    void cameraIsAimedByMarkingTheTank() {
+        QTemporaryDir dir;
+        // An ffmpeg that writes a picture where it is told to: its last argument.
+        const QString ffmpeg = dir.filePath("ffmpeg");
+        QVERIFY(write(ffmpeg, "#!/bin/bash\necho picture > \"${@: -1}\"\n"));
+        QFile::setPermissions(ffmpeg, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+
+        Camera camera(dir.filePath("nested/camera.json"), ffmpeg);
+        QVERIFY(!camera.enabled());
+        QSignalSpy pictures(&camera, &Camera::snapshotChanged);
+        camera.takeSnapshot();
+        QTRY_VERIFY(!camera.snapshot().isEmpty());
+        QVERIFY(QFileInfo::exists(camera.snapshot().toLocalFile()));
+        QVERIFY(camera.snapshotError().isEmpty());
+
+        // Too small a box is refused and changes nothing.
+        QVERIFY(!camera.calibrate(0.5, 0.5, 0.001, 0.01));
+        QVERIFY(!camera.enabled());
+
+        // A wide box is read from its middle hundred columns.
+        QVERIFY(camera.calibrate(0.5, 0.25, 0.125, 0.5));
+        QVERIFY(camera.enabled());
+        const QJsonObject saved = readCatalog(dir.filePath("nested/camera.json"));
+        QCOMPARE(saved.value("x").toInt(), 960 + 70);
+        QCOMPARE(saved.value("w").toInt(), 100);
+        QCOMPARE(saved.value("yFull").toInt(), 270);
+        QCOMPARE(saved.value("yEmpty").toInt(), 809);
+
+        // And it holds for the next start.
+        Camera later(dir.filePath("nested/camera.json"), ffmpeg);
+        QVERIFY(later.enabled());
+    }
+
+    void cameraLearnsWhereFullIs() {
+        QTemporaryDir dir;
+        // The full mark is set at row 400, but the brim-full surface shows at
+        // row 385 of the picture: row 20 of a strip that starts 35 rows above.
+        QVERIFY(write(dir.filePath("camera.json"),
+                      R"({"device": "/dev/video9", "width": 1920, "height": 1080, "x": 800, "w": 100,
+                          "yFull": 400, "yEmpty": 700})"));
+        const int width = 100, height = 700 - 365 + 1;
+        QByteArray frame(width * height, char(90));
+        for (int y = 20; y < height; ++y)
+            memset(frame.data() + y * width, 30, width);
+        QVERIFY(write(dir.filePath("frames"), frame + frame));
+        const QString ffmpeg = dir.filePath("ffmpeg");
+        QVERIFY(write(ffmpeg, "#!/bin/bash\ncat '" + dir.filePath("frames").toUtf8() + "'\n"));
+        QFile::setPermissions(ffmpeg, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+
+        // An ordinary reading sees a full tank and leaves the mark alone.
+        Camera camera(dir.filePath("camera.json"), ffmpeg);
+        QSignalSpy levels(&camera, &Camera::levelRead);
+        camera.read();
+        QTRY_COMPARE(levels.count(), 1);
+        QCOMPARE(camera.percent(), 100);
+        QCOMPARE(readCatalog(dir.filePath("camera.json")).value("yFull").toInt(), 400);
+
+        // Told the tank is full, it moves the mark to the surface.
+        camera.learnFull();
+        QTRY_COMPARE(levels.count(), 2);
+        QCOMPARE(camera.percent(), 100);
+        const int learned = readCatalog(dir.filePath("camera.json")).value("yFull").toInt();
+        QVERIFY2(std::abs(learned - 385) <= 3, qPrintable(QString::number(learned)));
+    }
+
+    void cameraDoesNotLearnFullFromALowTank() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("camera.json"),
+                      R"({"device": "/dev/video9", "width": 1920, "height": 1080, "x": 860, "w": 100,
+                          "yFull": 380, "yEmpty": 957, "ignore": [[345, 390], [585, 625], [935, 957]]})"));
+        const QString ffmpeg = dir.filePath("ffmpeg");
+        QVERIFY(write(ffmpeg, "#!/bin/bash\ncat '" + QFINDTESTDATA("data/tank-100x613x2.gray").toUtf8() + "'\n"));
+        QFile::setPermissions(ffmpeg, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        Camera camera(dir.filePath("camera.json"), ffmpeg);
+        QSignalSpy levels(&camera, &Camera::levelRead);
+        // A quarter-full tank called full is a slip of the key, not a new mark.
+        camera.learnFull();
+        QTRY_COMPARE(levels.count(), 1);
+        QVERIFY(camera.percent() < 30);
+        QCOMPARE(readCatalog(dir.filePath("camera.json")).value("yFull").toInt(), 380);
     }
 
     void themeFallsBack() {
@@ -625,7 +707,7 @@ private slots:
         Theme theme(dir.path());
         Backend backend(dir.filePath("state.json"), [] { return QDate(2026, 1, 1); });
         // No calibration: the window test never touches a webcam.
-        Camera camera(dir.filePath("camera.json"));
+        Camera camera(dir.filePath("camera.json"), dir.filePath("no-such-ffmpeg"));
 
         QQmlApplicationEngine engine;
         QStringList warnings;
@@ -691,6 +773,17 @@ private slots:
         // A Material popup animates out: `opened` drops at once, `visible` after.
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
+
+        // Aiming opens on A and, with no camera to be had, says so.
+        auto *aim = window->findChild<QObject *>("aim");
+        QVERIFY(aim);
+        QTest::keyClick(window, Qt::Key_A);
+        QTRY_VERIFY(aim->property("opened").toBool());
+        const int before = backend.waterMl();
+        QTest::keyClick(window, Qt::Key_R);
+        QCOMPARE(backend.waterMl(), before);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!aim->property("visible").toBool());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

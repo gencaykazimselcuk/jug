@@ -70,6 +70,7 @@ int main(int argc, char *argv[]) {
     // No calibration there, so a look never switches the webcam on.
     Camera camera(look ? lookState.filePath("camera.json") : QString());
     QObject::connect(&camera, &Camera::levelRead, &backend, &Backend::cameraSaw);
+    QObject::connect(&backend, &Backend::refillLogged, &camera, &Camera::learnFull);
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);

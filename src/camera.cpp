@@ -1,91 +1,229 @@
 #include "camera.h"
 
+#include <QCoreApplication>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QStandardPaths>
+#include <algorithm>
 #include <cmath>
 
 #include "waterline.h"
 
-Camera::Camera(const QString &calibrationPath, const QString &ffmpeg, QObject *parent)
-    : QObject(parent), m_ffmpeg(ffmpeg) {
-    QFile file(calibrationPath.isEmpty()
-                   ? QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation) + "/camera.json"
-                   : calibrationPath);
-    if (file.open(QIODevice::ReadOnly)) {
-        const QJsonObject json = QJsonDocument::fromJson(file.readAll()).object();
-        m_device = json.value("device").toString();
-        m_frameWidth = json.value("width").toInt();
-        m_frameHeight = json.value("height").toInt();
-        m_x = json.value("x").toInt();
-        m_width = json.value("w").toInt();
-        m_yFull = json.value("yFull").toInt();
-        m_yEmpty = json.value("yEmpty").toInt();
-        // Rows are given as they are in the whole picture; the strip starts at
-        // the full mark.
-        for (const auto &range : json.value("ignore").toArray())
-            m_ignore.append({range.toArray().at(0).toInt() - m_yFull, range.toArray().at(1).toInt() - m_yFull});
-        m_enabled = !m_device.isEmpty() && m_width > 0 && m_x >= 0 && m_x + m_width <= m_frameWidth && m_yFull >= 0
-                    && m_yEmpty > m_yFull && m_yEmpty < m_frameHeight;
-    }
+namespace {
 
-    // A camera that never answers must not leave the reading stuck.
+// The surface tilts a few rows per hundred columns with the camera's angle,
+// so the level is read from a strip no wider than this.
+constexpr int StripWidth = 100;
+// Rows read above the full mark, so a brim-full tank's surface is in view
+// and the full mark can be learned when it turns out to sit higher.
+constexpr int Headroom = 35;
+// How far below the full mark a surface may be and still be taken as "full".
+constexpr int LearnBelow = 80;
+
+// ffmpeg's last line names the trouble: no such device, device busy.
+QString lastLine(QProcess &process, const QString &fallback) {
+    const QString said = QString::fromUtf8(process.readAllStandardError()).trimmed();
+    return said.isEmpty() ? fallback : said.section('\n', -1);
+}
+
+} // namespace
+
+Camera::Camera(const QString &calibrationPath, const QString &ffmpeg, QObject *parent)
+    : QObject(parent), m_path(calibrationPath), m_ffmpeg(ffmpeg) {
+    if (m_path.isEmpty())
+        m_path = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation) + "/camera.json";
+    m_snapshotPath = QDir::temp().filePath(QString("jug-snapshot-%1.jpg").arg(QCoreApplication::applicationPid()));
+    load();
+
+    // A camera that never answers must not leave the app waiting.
     m_timeout.setSingleShot(true);
     m_timeout.setInterval(20000);
-    connect(&m_timeout, &QTimer::timeout, &m_process, &QProcess::kill);
-    connect(&m_process, &QProcess::finished, this, &Camera::finished);
-    connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+    connect(&m_timeout, &QTimer::timeout, this, [this] {
+        m_reader.kill();
+        m_photographer.kill();
+    });
+    connect(&m_reader, &QProcess::finished, this, &Camera::readFinished);
+    connect(&m_reader, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
             m_timeout.stop();
             set(Failed, 0, m_ffmpeg);
         }
     });
+    connect(&m_photographer, &QProcess::finished, this, &Camera::snapshotFinished);
+    connect(&m_photographer, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            m_timeout.stop();
+            m_snapshotError = m_ffmpeg;
+            emit snapshotChanged();
+        }
+    });
 }
 
 Camera::~Camera() {
-    m_process.disconnect(this);
-    if (m_process.state() != QProcess::NotRunning) {
-        m_process.kill();
-        m_process.waitForFinished(1000);
+    for (QProcess *process : {&m_reader, &m_photographer}) {
+        process->disconnect(this);
+        if (process->state() != QProcess::NotRunning) {
+            process->kill();
+            process->waitForFinished(1000);
+        }
     }
+    QFile::remove(m_snapshotPath);
+}
+
+bool Camera::busy() const {
+    return m_reader.state() != QProcess::NotRunning || m_photographer.state() != QProcess::NotRunning;
+}
+
+void Camera::load() {
+    m_enabled = false;
+    m_ignore.clear();
+    QFile file(m_path);
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+    const QJsonObject json = QJsonDocument::fromJson(file.readAll()).object();
+    m_device = json.value("device").toString(m_device);
+    m_frameWidth = json.value("width").toInt(m_frameWidth);
+    m_frameHeight = json.value("height").toInt(m_frameHeight);
+    m_x = json.value("x").toInt();
+    m_width = json.value("w").toInt();
+    m_yFull = json.value("yFull").toInt();
+    m_yEmpty = json.value("yEmpty").toInt();
+    for (const auto &range : json.value("ignore").toArray())
+        m_ignore.append({range.toArray().at(0).toInt(), range.toArray().at(1).toInt()});
+    m_enabled = !m_device.isEmpty() && m_width > 0 && m_x >= 0 && m_x + m_width <= m_frameWidth && m_yFull >= 0
+                && m_yEmpty > m_yFull && m_yEmpty < m_frameHeight;
 }
 
 void Camera::read() {
-    if (!m_enabled || m_process.state() != QProcess::NotRunning)
+    if (!m_enabled || busy())
         return;
-    const int height = m_yEmpty - m_yFull + 1;
+    m_stripTop = std::max(0, m_yFull - Headroom);
+    const int height = m_yEmpty - m_stripTop + 1;
     // The first frames are spent on exposure; the 45th and 90th are settled
     // and about a second and a half apart. Gray before the crop, or the crop
     // is rounded to the colour format's even sizes.
     const QString filter = QString("select='eq(n,45)+eq(n,90)',format=gray,crop=%1:%2:%3:%4")
-                               .arg(m_width).arg(height).arg(m_x).arg(m_yFull);
-    m_process.start(m_ffmpeg, {"-loglevel", "error", "-f", "v4l2", "-input_format", "mjpeg", "-video_size",
-                               QString("%1x%2").arg(m_frameWidth).arg(m_frameHeight), "-i", m_device, "-vf", filter,
-                               "-fps_mode", "passthrough", "-frames:v", "2", "-f", "rawvideo", "-"});
+                               .arg(m_width).arg(height).arg(m_x).arg(m_stripTop);
+    m_reader.start(m_ffmpeg, {"-loglevel", "error", "-f", "v4l2", "-input_format", "mjpeg", "-video_size",
+                              QString("%1x%2").arg(m_frameWidth).arg(m_frameHeight), "-i", m_device, "-vf", filter,
+                              "-fps_mode", "passthrough", "-frames:v", "2", "-f", "rawvideo", "-"});
     m_timeout.start();
 }
 
-void Camera::finished(int exitCode, QProcess::ExitStatus status) {
+void Camera::readFinished(int exitCode, QProcess::ExitStatus status) {
     m_timeout.stop();
-    const QByteArray frames = m_process.readAllStandardOutput();
-    const qsizetype frame = qsizetype(m_width) * (m_yEmpty - m_yFull + 1);
+    const QByteArray frames = m_reader.readAllStandardOutput();
+    const int height = m_yEmpty - m_stripTop + 1;
+    const qsizetype frame = qsizetype(m_width) * height;
     if (status != QProcess::NormalExit || exitCode != 0 || frames.size() != 2 * frame) {
-        // ffmpeg's last line names the trouble: no such device, device busy.
-        const QString said = QString::fromUtf8(m_process.readAllStandardError()).trimmed();
-        set(Failed, 0, said.isEmpty() ? m_device : said.section('\n', -1));
+        set(Failed, 0, lastLine(m_reader, m_device));
+    } else {
+        // Fixed lines are given as rows of the whole picture.
+        QList<QPair<int, int>> ignore;
+        for (const auto &range : m_ignore)
+            ignore.append({range.first - m_stripTop, range.second - m_stripTop});
+        const auto first = Waterline::level(frames.left(frame), m_width, ignore);
+        const auto second = Waterline::level(frames.mid(frame), m_width, ignore);
+        // Both in rows above the tank's floor.
+        const double a = first ? *first * (height - 1) : 0, b = second ? *second * (height - 1) : 0;
+        if (!first || !second || std::abs(a - b) > 0.03 * (m_yEmpty - m_yFull)) {
+            set(NotSeen);
+        } else {
+            const double rows = (a + b) / 2;
+            const int surface = m_yEmpty - qRound(rows);
+            if (m_learnFull && surface <= m_yFull + LearnBelow && surface != m_yFull) {
+                m_yFull = surface;
+                save();
+            }
+            const double level = std::min(1.0, rows / (m_yEmpty - m_yFull));
+            set(Seen, qRound(level * 100));
+            emit levelRead(level);
+        }
+        // Only the reading right after "it's full" may move the mark.
+        m_learnFull = false;
+    }
+    // The webcam serves one program at a time, so a picture asked for during
+    // a reading waited for it.
+    if (m_snapshotWanted)
+        takeSnapshot();
+}
+
+void Camera::learnFull() {
+    if (!m_enabled)
+        return;
+    m_learnFull = true;
+    read();
+}
+
+void Camera::takeSnapshot() {
+    if (busy()) {
+        m_snapshotWanted = true;
         return;
     }
-    const auto first = Waterline::level(frames.left(frame), m_width, m_ignore);
-    const auto second = Waterline::level(frames.mid(frame), m_width, m_ignore);
-    if (!first || !second || std::abs(*first - *second) > 0.03) {
-        set(NotSeen);
-        return;
+    m_snapshotWanted = false;
+    m_snapshot.clear();
+    m_snapshotError.clear();
+    emit snapshotChanged();
+    m_photographer.start(m_ffmpeg, {"-loglevel", "error", "-y", "-f", "v4l2", "-input_format", "mjpeg", "-video_size",
+                                    QString("%1x%2").arg(m_frameWidth).arg(m_frameHeight), "-i", m_device, "-vf",
+                                    "select='eq(n,45)'", "-frames:v", "1", "-q:v", "4", m_snapshotPath});
+    m_timeout.start();
+}
+
+void Camera::snapshotFinished(int exitCode, QProcess::ExitStatus status) {
+    m_timeout.stop();
+    if (status != QProcess::NormalExit || exitCode != 0 || !QFileInfo::exists(m_snapshotPath)) {
+        m_snapshotError = lastLine(m_photographer, m_device);
+    } else {
+        // The file is the same each time, so the address changes to have the
+        // window load the new picture.
+        m_snapshot = QUrl::fromLocalFile(m_snapshotPath);
+        m_snapshot.setFragment(QString::number(++m_snapshots));
     }
-    const double level = (*first + *second) / 2;
-    set(Seen, qRound(level * 100));
-    emit levelRead(level);
+    emit snapshotChanged();
+}
+
+bool Camera::calibrate(double x, double y, double width, double height) {
+    int left = qRound(x * m_frameWidth), strip = qRound(width * m_frameWidth);
+    if (strip > StripWidth) {
+        left += (strip - StripWidth) / 2;
+        strip = StripWidth;
+    }
+    const int top = qRound(y * m_frameHeight), bottom = qRound((y + height) * m_frameHeight) - 1;
+    // Too small a box has no room for a water line.
+    if (left < 0 || strip < 20 || left + strip > m_frameWidth || top < 0 || bottom >= m_frameHeight || bottom - top < 60)
+        return false;
+
+    m_x = left;
+    m_width = strip;
+    m_yFull = top;
+    m_yEmpty = bottom;
+    // The lines that never moved were for the old spot.
+    m_ignore.clear();
+    if (!save())
+        return false;
+    load();
+    set(Idle);
+    read();
+    return m_enabled;
+}
+
+bool Camera::save() {
+    if (!QDir().mkpath(QFileInfo(m_path).absolutePath()))
+        return false;
+    QSaveFile file(m_path);
+    file.setDirectWriteFallback(false);
+    QJsonArray ignore;
+    for (const auto &range : m_ignore)
+        ignore.append(QJsonArray{range.first, range.second});
+    const QJsonObject json{{"device", m_device}, {"width", m_frameWidth}, {"height", m_frameHeight}, {"x", m_x},
+                           {"w", m_width},       {"yFull", m_yFull},      {"yEmpty", m_yEmpty},      {"ignore", ignore}};
+    return file.open(QIODevice::WriteOnly) && file.write(QJsonDocument(json).toJson()) >= 0 && file.commit();
 }
 
 void Camera::set(State state, int percent, const QString &error) {

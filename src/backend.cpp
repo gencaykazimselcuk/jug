@@ -65,6 +65,7 @@ void Backend::refill() {
     State next = m_state;
     next.waterMl = TankMl;
     apply(next);
+    emit refillLogged();
 }
 
 void Backend::charged() {

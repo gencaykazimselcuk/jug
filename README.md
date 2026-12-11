@@ -18,19 +18,9 @@ These are estimates. They drift if a pour goes unlogged; a refill, a charge or a
 
 A webcam pointed at the jug can read the water level itself, so pours and refills no longer need logging. It needs a light behind the tank: the surface only shows when the plastic is lit through. Jug looks once a minute while its window is open. A level lower than the estimate is counted as poured water, a higher one as a refill, and a reading within 200 ml of the estimate changes nothing.
 
-It is on once `~/.config/jug/camera.json` says where the tank is in the picture:
+Press `A` to aim it: Jug shows what the camera sees, and you drag a box over the tank, its top at the full mark and its bottom at the tank's floor, clear of the handle. Do it again whenever the jug or the camera has moved. The box is kept in `~/.config/jug/camera.json`, and `jug read` reads the camera once from a terminal and prints what it saw.
 
-```json
-{
-  "device": "/dev/video0",
-  "width": 1920, "height": 1080,
-  "x": 860, "w": 100,
-  "yFull": 355, "yEmpty": 928,
-  "ignore": [[355, 390], [585, 625]]
-}
-```
-
-`x` and `w` are a strip of the tank clear of the handle's column, `yFull` and `yEmpty` the rows of a full and an empty tank, and `ignore` the rows of lines that are always there (the lid's edge, a window sill behind). The jug has to stand in the same spot for these to hold. `jug read` reads the camera once and prints what it saw.
+The full mark trains itself. Press `R` when the tank is full, and the next reading moves the mark to where the surface is, so the scale keeps up with small shifts of the jug.
 
 When no line is in view (no light behind the tank, the jug away, the line behind the handle) the levels stay estimates.
 
@@ -44,6 +34,7 @@ When no line is in view (no light behind the tank, the jug away, the line behind
 | C | Battery fully charged |
 | F | New filter fitted |
 | V | Read the camera now |
+| A | Aim the camera at the tank |
 | Ctrl+Z | Undo |
 | Ctrl+Shift+Z | Redo |
 | ? | Show or hide the shortcuts |

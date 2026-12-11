@@ -55,8 +55,10 @@ std::optional<double> Waterline::level(const QByteArray &gray, int width, const 
         }
     }
 
+    // Every row within reach of an edge scores the same, so the edge is the
+    // middle of the best run, not its first row.
     double best = 0;
-    int bestRow = -1;
+    int bestRow = -1, bestEnd = -1;
     for (int y = first; y <= last; ++y) {
         if (std::any_of(ignore.begin(), ignore.end(), [y](const auto &range) { return y >= range.first && y <= range.second; }))
             continue;
@@ -70,9 +72,12 @@ std::optional<double> Waterline::level(const QByteArray &gray, int width, const 
         std::sort(seen, seen + Columns);
         if (seen[1] > best) {
             best = seen[1];
-            bestRow = y;
+            bestRow = bestEnd = y;
+        } else if (seen[1] == best && y == bestEnd + 1) {
+            bestEnd = y;
         }
     }
+    bestRow = (bestRow + bestEnd) / 2;
     if (best < Sharp)
         return std::nullopt;
     return double(height - 1 - bestRow) / (height - 1);

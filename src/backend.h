@@ -67,6 +67,9 @@ public:
 
 signals:
     void changed();
+    // The user said the tank is full, which is the camera's chance to learn
+    // where full is.
+    void refillLogged();
 
 private:
     struct State {
