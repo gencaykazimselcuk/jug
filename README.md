@@ -16,7 +16,7 @@ These are estimates. They drift if a pour goes unlogged; a refill, a charge or a
 
 ## Camera
 
-A webcam pointed at the jug can read the water level itself, so pours and refills no longer need logging. It needs a light behind the tank: the surface only shows when the plastic is lit through. Jug watches the whole time its window is open, a picture every second, and takes a level once three in a row agree. A level lower than the estimate is counted as poured water, a higher one as a refill, and a reading within 100 ml of the estimate changes nothing. The webcam serves one program at a time, so close Jug to use the camera for something else.
+A webcam pointed at the jug can read the water level itself, so pours and refills no longer need logging. It needs a light behind the tank: the surface only shows when the plastic is lit through. Jug watches the whole time its window is open, a picture every second, and takes a level once three in a row agree. A level lower than the estimate is counted as poured water, a higher one as a refill, and a reading within 100 ml of the estimate changes nothing. A reading 1.5 L or more from the estimate is more often a moved jug than water, so it waits: press `S` or the Sync button to take what the camera sees as the level. The webcam serves one program at a time, so close Jug to use the camera for something else.
 
 Press `A` to aim it: Jug shows what the camera sees, and you drag a box over the tank, its top at the full mark and its bottom at the tank's floor, clear of the handle. Do it again whenever the jug or the camera has moved. The box is kept in `~/.config/jug/camera.json`, and from a terminal `jug read` reads the camera once and `jug watch` keeps printing the level as it settles.
 
