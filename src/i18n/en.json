@@ -35,5 +35,7 @@
   "Tank refilled": "Tank refilled",
   "Undo": "Undo",
   "Water": "Water",
-  "until the next charge": "until the next charge"
+  "until the next charge": "until the next charge",
+  "Accept the camera's reading": "Accept the camera's reading",
+  "Camera sees %1%, far from the estimate. Press V to accept it, or A to aim again.": "Camera sees %1%, far from the estimate. Press V to accept it, or A to aim again."
 }

@@ -35,5 +35,7 @@
   "Tank refilled": "Tanken er fyldt op",
   "Undo": "Fortryd",
   "Water": "Vand",
-  "until the next charge": "til næste opladning"
+  "until the next charge": "til næste opladning",
+  "Accept the camera's reading": "Godkend kameraets aflæsning",
+  "Camera sees %1%, far from the estimate. Press V to accept it, or A to aim again.": "Kameraet ser %1 %, langt fra skønnet. Tryk V for at godkende, eller A for at rette kameraet igen."
 }

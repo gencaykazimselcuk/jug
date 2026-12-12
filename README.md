@@ -34,6 +34,7 @@ When no line is in view (no light behind the tank, the jug away, the line behind
 | C | Battery fully charged |
 | F | New filter fitted |
 | A | Aim the camera at the tank |
+| V | Accept a camera reading that is far from the estimate |
 | Ctrl+Z | Undo |
 | Ctrl+Shift+Z | Redo |
 | ? | Show or hide the shortcuts |

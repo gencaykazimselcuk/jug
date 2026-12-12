@@ -309,13 +309,34 @@ private slots:
         QCOMPARE(backend.waterMl(), 3500);
         QVERIFY(!backend.canUndo());
         // Lower: that water went through the pump and the filter.
-        backend.cameraSaw(0.5);
-        QCOMPARE(backend.waterMl(), 1750);
-        QCOMPARE(backend.batteryMlLeft(), Backend::BatteryMl - 1750);
-        QCOMPARE(backend.filterMlLeft(), Backend::FilterMl - 1750);
+        backend.cameraSaw(0.7);
+        QCOMPARE(backend.waterMl(), 2450);
+        QCOMPARE(backend.batteryMlLeft(), Backend::BatteryMl - 1050);
+        QCOMPARE(backend.filterMlLeft(), Backend::FilterMl - 1050);
         // Higher: a refill, which wears nothing.
         backend.cameraSaw(0.9);
         QCOMPARE(backend.waterMl(), 3150);
+        QCOMPARE(backend.filterMlLeft(), Backend::FilterMl - 1050);
+    }
+
+    void aCameraReadingFarFromTheEstimateWaitsToBeAccepted() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("state.json"), [] { return QDate(2026, 1, 1); });
+        // The jug's foot read as a water line: nothing moves by itself.
+        backend.cameraSaw(0.05);
+        QCOMPARE(backend.waterMl(), 3500);
+        QCOMPARE(backend.cameraDoubtPercent(), 5);
+        QVERIFY(!backend.canUndo());
+        // A believable reading after it clears the question.
+        backend.cameraSaw(0.98);
+        QCOMPARE(backend.cameraDoubtPercent(), -1);
+        backend.acceptCamera();
+        QCOMPARE(backend.waterMl(), 3500);
+        // Accepted, it counts as any other pour.
+        backend.cameraSaw(0.5);
+        backend.acceptCamera();
+        QCOMPARE(backend.cameraDoubtPercent(), -1);
+        QCOMPARE(backend.waterMl(), 1750);
         QCOMPARE(backend.filterMlLeft(), Backend::FilterMl - 1750);
     }
 

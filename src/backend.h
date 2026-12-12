@@ -21,6 +21,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY changed)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY changed)
     Q_PROPERTY(QString saveError READ saveError NOTIFY changed)
+    Q_PROPERTY(int cameraDoubtPercent READ cameraDoubtPercent NOTIFY changed)
 
 public:
     // The ED01W's numbers. The battery figure comes from Waterdrop's "about
@@ -31,6 +32,9 @@ public:
     static constexpr int BatteryMl = 105000;
     static constexpr int FilterMl = 757000;
     static constexpr int FilterDays = 90;
+    // A camera reading this far from the estimate is more often a moved jug
+    // or lamp than water, so it waits for the user to accept it.
+    static constexpr int DoubtMl = 1500;
 
     // An empty path means the user's own state file; tests pass a temp one,
     // and a clock they control.
@@ -48,6 +52,8 @@ public:
     bool canUndo() const { return !m_undo.isEmpty(); }
     bool canRedo() const { return !m_redo.isEmpty(); }
     QString saveError() const { return m_saveError; }
+    // The reading that waits to be accepted, or -1 when none does.
+    int cameraDoubtPercent() const { return m_doubtMl < 0 ? -1 : qRound(100.0 * m_doubtMl / TankMl); }
 
     // Pours what the tank still has when it holds less than asked.
     Q_INVOKABLE void pour(int ml = GlassMl);
@@ -62,8 +68,9 @@ public:
 
     // What the camera saw of the tank, 0 to 1. A level close to the estimate
     // changes nothing; a lower one is water that was poured, and a higher one
-    // a refill.
+    // a refill. One far from the estimate changes nothing until accepted.
     void cameraSaw(double level);
+    Q_INVOKABLE void acceptCamera();
 
 signals:
     void changed();
@@ -85,6 +92,7 @@ private:
     };
 
     void apply(const State &next);
+    void take(int seenMl);
     void load();
     void save();
 
@@ -93,4 +101,5 @@ private:
     State m_state;
     QList<State> m_undo, m_redo;
     QString m_saveError;
+    int m_doubtMl = -1;
 };

@@ -83,15 +83,31 @@ void Backend::newFilter() {
 
 void Backend::cameraSaw(double level) {
     const int seen = std::clamp(qRound(level * TankMl / 10) * 10, 0, int(TankMl));
+    const int doubt = std::abs(seen - m_state.waterMl) >= DoubtMl ? seen : -1;
+    if (doubt != m_doubtMl) {
+        m_doubtMl = doubt;
+        emit changed();
+    }
     // The reading wobbles a little, and each wobble counted as a pour would
     // wear the filter and battery down for nothing.
-    if (std::abs(seen - m_state.waterMl) < 100)
+    if (doubt < 0 && std::abs(seen - m_state.waterMl) >= 100)
+        take(seen);
+}
+
+void Backend::acceptCamera() {
+    if (m_doubtMl < 0)
         return;
-    if (seen < m_state.waterMl) {
-        pour(m_state.waterMl - seen);
+    const int seen = m_doubtMl;
+    m_doubtMl = -1;
+    take(seen);
+}
+
+void Backend::take(int seenMl) {
+    if (seenMl < m_state.waterMl) {
+        pour(m_state.waterMl - seenMl);
     } else {
         State next = m_state;
-        next.waterMl = seen;
+        next.waterMl = seenMl;
         apply(next);
     }
 }

@@ -24,6 +24,8 @@ constexpr int StripWidth = 100;
 constexpr int Headroom = 35;
 // How far below the full mark a surface may be and still be taken as "full".
 constexpr int LearnBelow = 80;
+// The share of the tank, from its floor up, where a line is not trusted.
+constexpr double FloorShare = 0.04;
 
 // ffmpeg's last line names the trouble: no such device, device busy.
 QString lastLine(QProcess &process, const QString &fallback) {
@@ -171,7 +173,13 @@ std::optional<double> Camera::surface(const QByteArray &frame) const {
     const auto level = Waterline::level(frame, m_width, ignore);
     if (!level)
         return std::nullopt;
-    return *level * (m_yEmpty - m_stripTop);
+    const double rows = *level * (m_yEmpty - m_stripTop);
+    // The tank's floor, or the jug's foot on the sill when the jug has been
+    // moved, is an edge of its own right at the bottom. A line down there
+    // can't be told from it, so it is not taken for water.
+    if (rows < FloorShare * (m_yEmpty - m_yFull))
+        return std::nullopt;
+    return rows;
 }
 
 void Camera::accept(double rows) {
