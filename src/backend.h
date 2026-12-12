@@ -68,9 +68,11 @@ public:
 
     // What the camera saw of the tank, 0 to 1. A level close to the estimate
     // changes nothing; a lower one is water that was poured, and a higher one
-    // a refill. One far from the estimate changes nothing until accepted.
+    // a refill. One far from the estimate changes nothing by itself.
     void cameraSaw(double level);
-    Q_INVOKABLE void acceptCamera();
+    // Takes the camera's latest reading as the water level, however far from
+    // the estimate it is: the user looked and asked for it.
+    Q_INVOKABLE void syncCamera();
 
 signals:
     void changed();
@@ -102,4 +104,5 @@ private:
     QList<State> m_undo, m_redo;
     QString m_saveError;
     int m_doubtMl = -1;
+    int m_seenMl = -1;
 };

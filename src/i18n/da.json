@@ -36,6 +36,7 @@
   "Undo": "Fortryd",
   "Water": "Vand",
   "until the next charge": "til næste opladning",
-  "Accept the camera's reading": "Godkend kameraets aflæsning",
-  "Camera sees %1%, far from the estimate. Press V to accept it, or A to aim again.": "Kameraet ser %1 %, langt fra skønnet. Tryk V for at godkende, eller A for at rette kameraet igen."
+  "Sync the water with the camera": "Synkroniser vandet med kameraet",
+  "Camera sees %1%, far from the estimate. Press S to sync, or A to aim again.": "Kameraet ser %1 %, langt fra skønnet. Tryk S for at synkronisere, eller A for at rette kameraet igen.",
+  "Sync": "Synkroniser"
 }

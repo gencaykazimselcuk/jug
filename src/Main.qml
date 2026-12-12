@@ -38,7 +38,7 @@ ApplicationWindow {
     Shortcut { sequence: "C"; enabled: !aim.opened; onActivated: backend.charged() }
     Shortcut { sequence: "F"; enabled: !aim.opened; onActivated: backend.newFilter() }
     Shortcut { sequence: "A"; enabled: !aim.opened; onActivated: aim.open() }
-    Shortcut { sequence: "V"; enabled: !aim.opened; onActivated: backend.acceptCamera() }
+    Shortcut { sequence: "S"; enabled: !aim.opened && camera.state === 1; onActivated: backend.syncCamera() }
     Shortcut { sequences: [StandardKey.Undo]; onActivated: backend.undo() }
     Shortcut { sequences: [StandardKey.Redo]; onActivated: backend.redo() }
 
@@ -221,6 +221,13 @@ ApplicationWindow {
                     text: qsTr("New filter")
                     onClicked: backend.newFilter()
                 }
+                ActionButton {
+                    objectName: "syncButton"
+                    visible: camera.enabled
+                    enabled: camera.state === 1
+                    text: qsTr("Sync")
+                    onClicked: backend.syncCamera()
+                }
             }
 
             Label {
@@ -230,7 +237,7 @@ ApplicationWindow {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
                 text: camera.state === 1 && backend.cameraDoubtPercent >= 0
-                        ? qsTr("Camera sees %1%, far from the estimate. Press V to accept it, or A to aim again.").arg(backend.cameraDoubtPercent)
+                        ? qsTr("Camera sees %1%, far from the estimate. Press S to sync, or A to aim again.").arg(backend.cameraDoubtPercent)
                     : camera.state === 1 ? qsTr("Camera sees the water at %1%").arg(camera.percent)
                     : camera.state === 2 ? qsTr("Camera can't see the water line. Showing the estimate.")
                     : qsTr("Camera not working: %1").arg(camera.error)
@@ -282,7 +289,7 @@ ApplicationWindow {
                     { keys: "C", action: qsTr("Battery fully charged") },
                     { keys: "F", action: qsTr("New filter fitted") },
                     { keys: "A", action: qsTr("Aim the camera at the tank") },
-                    { keys: "V", action: qsTr("Accept the camera's reading") },
+                    { keys: "S", action: qsTr("Sync the water with the camera") },
                     { keys: "Ctrl+Z", action: qsTr("Undo") },
                     { keys: "Ctrl+Shift+Z", action: qsTr("Redo") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },

@@ -319,7 +319,7 @@ private slots:
         QCOMPARE(backend.filterMlLeft(), Backend::FilterMl - 1050);
     }
 
-    void aCameraReadingFarFromTheEstimateWaitsToBeAccepted() {
+    void aCameraReadingFarFromTheEstimateWaitsForSync() {
         QTemporaryDir dir;
         Backend backend(dir.filePath("state.json"), [] { return QDate(2026, 1, 1); });
         // The jug's foot read as a water line: nothing moves by itself.
@@ -330,11 +330,10 @@ private slots:
         // A believable reading after it clears the question.
         backend.cameraSaw(0.98);
         QCOMPARE(backend.cameraDoubtPercent(), -1);
-        backend.acceptCamera();
-        QCOMPARE(backend.waterMl(), 3500);
-        // Accepted, it counts as any other pour.
+        // Synced, a far reading counts as any other pour.
         backend.cameraSaw(0.5);
-        backend.acceptCamera();
+        QCOMPARE(backend.waterMl(), 3500);
+        backend.syncCamera();
         QCOMPARE(backend.cameraDoubtPercent(), -1);
         QCOMPARE(backend.waterMl(), 1750);
         QCOMPARE(backend.filterMlLeft(), Backend::FilterMl - 1750);

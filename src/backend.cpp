@@ -83,6 +83,7 @@ void Backend::newFilter() {
 
 void Backend::cameraSaw(double level) {
     const int seen = std::clamp(qRound(level * TankMl / 10) * 10, 0, int(TankMl));
+    m_seenMl = seen;
     const int doubt = std::abs(seen - m_state.waterMl) >= DoubtMl ? seen : -1;
     if (doubt != m_doubtMl) {
         m_doubtMl = doubt;
@@ -94,12 +95,15 @@ void Backend::cameraSaw(double level) {
         take(seen);
 }
 
-void Backend::acceptCamera() {
-    if (m_doubtMl < 0)
+void Backend::syncCamera() {
+    if (m_seenMl < 0)
         return;
-    const int seen = m_doubtMl;
+    const bool doubted = m_doubtMl >= 0;
     m_doubtMl = -1;
-    take(seen);
+    if (m_seenMl != m_state.waterMl)
+        take(m_seenMl);
+    else if (doubted)
+        emit changed();
 }
 
 void Backend::take(int seenMl) {
